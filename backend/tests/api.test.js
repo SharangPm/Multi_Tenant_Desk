@@ -1,10 +1,12 @@
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { jest } from '@jest/globals';
-import app from '../src/app.js';
 import { ticketScope } from '../src/routes/index.js';
 import { tenant } from '../src/middleware/auth.js';
 import { errors } from '../src/middleware/errors.js';
+const frontendOrigin = 'https://multi-tenant-desk.vercel.app';
+process.env.CLIENT_URL = frontendOrigin;
+const { default: app } = await import('../src/app.js');
 describe('ResolveDesk API boundary', () => {
   test('health endpoint is public', async () => {
     const r = await request(app).get('/api/health');
@@ -14,6 +16,35 @@ describe('ResolveDesk API boundary', () => {
   test('ticket routes require authentication', async () => {
     const r = await request(app).get('/api/tickets');
     expect(r.status).toBe(401);
+  });
+  test('allowed frontend preflight receives explicit CORS policy before routes', async () => {
+    const r = await request(app)
+      .options('/api/auth/login')
+      .set('Origin', frontendOrigin)
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', 'content-type,authorization');
+    expect(r.status).toBe(204);
+    expect(r.headers['access-control-allow-origin']).toBe(frontendOrigin);
+    expect(r.headers['access-control-allow-credentials']).toBe('true');
+    expect(r.headers['access-control-allow-methods'].split(',')).toEqual([
+      'GET',
+      'POST',
+      'PUT',
+      'PATCH',
+      'DELETE',
+      'OPTIONS',
+    ]);
+    expect(r.headers['access-control-allow-headers'].toLowerCase()).toBe(
+      'content-type,authorization',
+    );
+  });
+  test('unconfigured frontend origins receive no CORS permission', async () => {
+    const r = await request(app)
+      .options('/api/auth/login')
+      .set('Origin', 'https://unapproved.example')
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', 'content-type,authorization');
+    expect(r.headers['access-control-allow-origin']).toBeUndefined();
   });
   test('authenticated requests require a valid tenant and role claim', async () => {
     const token = jwt.sign(
@@ -33,9 +64,11 @@ describe('ResolveDesk API boundary', () => {
     );
     const r = await request(app)
       .post('/api/tickets')
+      .set('Origin', frontendOrigin)
       .set('Authorization', `Bearer ${token}`);
     expect(r.status).toBe(503);
     expect(r.body).toEqual({ message: 'Database unavailable' });
+    expect(r.headers['access-control-allow-origin']).toBe(frontendOrigin);
   });
   test('ticket scope limits customers to their own tenant records', () => {
     expect(

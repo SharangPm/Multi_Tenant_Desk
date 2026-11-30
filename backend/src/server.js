@@ -3,18 +3,23 @@ import http from 'node:http';
 import { Server } from 'socket.io';
 import app from './app.js';
 import connectDB from './config/db.js';
+import { getClientOrigins } from './config/origins.js';
 import { configureSockets } from './sockets/index.js';
 if (
   process.env.NODE_ENV === 'production' &&
-  (!process.env.JWT_ACCESS_SECRET || !process.env.JWT_REFRESH_SECRET)
+  (!process.env.JWT_ACCESS_SECRET ||
+    !process.env.JWT_REFRESH_SECRET ||
+    !getClientOrigins().length)
 ) {
-  throw new Error('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET are required');
+  throw new Error(
+    'JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, and CLIENT_URL are required in production',
+  );
 }
 await connectDB();
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: (process.env.CLIENT_URL || 'http://localhost:5173').split(','),
+    origin: getClientOrigins(),
     credentials: true,
   },
 });

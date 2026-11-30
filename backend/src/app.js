@@ -4,17 +4,23 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import swaggerUi from 'swagger-ui-express';
+import { getClientOrigins } from './config/origins.js';
 import routes from './routes/index.js';
 import { errors, notFound } from './middleware/errors.js';
 const app = express();
-app.use(helmet());
 app.set("trust proxy", 1);
-app.use(
-  cors({
-    origin: (process.env.CLIENT_URL || 'http://localhost:5173').split(','),
-    credentials: true,
-  }),
-);
+const allowedOrigins = getClientOrigins();
+const corsOptions = {
+  origin: (origin, callback) =>
+    callback(null, Boolean(origin && allowedOrigins.includes(origin))),
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  optionsSuccessStatus: 204,
+};
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions), (req, res) => res.sendStatus(204));
+app.use(helmet());
 app.use(express.json({ limit: '2mb' }));
 app.use(
   '/api/auth',
