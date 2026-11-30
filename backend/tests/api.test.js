@@ -25,8 +25,10 @@ describe('ResolveDesk API boundary', () => {
       .set('Access-Control-Request-Headers', 'content-type,authorization');
     expect(r.status).toBe(204);
     expect(r.headers['access-control-allow-origin']).toBe(frontendOrigin);
-    expect(r.headers['access-control-allow-credentials']).toBe('true');
-    expect(r.headers['access-control-allow-methods'].split(',')).toEqual([
+    expect(r.headers['access-control-allow-credentials']).toBeUndefined();
+    expect(
+      r.headers['access-control-allow-methods'].split(',').map((method) => method.trim()),
+    ).toEqual([
       'GET',
       'POST',
       'PUT',
@@ -34,8 +36,8 @@ describe('ResolveDesk API boundary', () => {
       'DELETE',
       'OPTIONS',
     ]);
-    expect(r.headers['access-control-allow-headers'].toLowerCase()).toBe(
-      'content-type,authorization',
+    expect(r.headers['access-control-allow-headers']).toBe(
+      'Content-Type, Authorization',
     );
   });
   test('unconfigured frontend origins receive no CORS permission', async () => {
@@ -44,6 +46,7 @@ describe('ResolveDesk API boundary', () => {
       .set('Origin', 'https://unapproved.example')
       .set('Access-Control-Request-Method', 'POST')
       .set('Access-Control-Request-Headers', 'content-type,authorization');
+    expect(r.status).toBe(503);
     expect(r.headers['access-control-allow-origin']).toBeUndefined();
   });
   test('authenticated requests require a valid tenant and role claim', async () => {

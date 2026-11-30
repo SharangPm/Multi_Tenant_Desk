@@ -13,13 +13,11 @@ const allowedOrigins = getClientOrigins();
 const corsOptions = {
   origin: (origin, callback) =>
     callback(null, Boolean(origin && allowedOrigins.includes(origin))),
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  methods: 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  allowedHeaders: 'Content-Type, Authorization',
   optionsSuccessStatus: 204,
 };
 app.use(cors(corsOptions));
-app.options('*', cors(corsOptions), (req, res) => res.sendStatus(204));
 app.use(helmet());
 app.use(express.json({ limit: '2mb' }));
 app.use(

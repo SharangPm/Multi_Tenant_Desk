@@ -1,3 +1,5 @@
+export const productionClientOrigin = 'https://multi-tenant-desk.vercel.app';
+
 export function getClientOrigins() {
   const configured = process.env.CLIENT_URL;
   const origins = configured
