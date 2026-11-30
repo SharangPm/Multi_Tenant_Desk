@@ -5,9 +5,14 @@ import mongoose from 'mongoose';
 import { body, validationResult } from 'express-validator';
 import { Organization, User, Ticket, TicketMessage } from '../models/index.js';
 import { auth, allow, tenant } from '../middleware/auth.js';
+import { requireDatabase } from '../config/db.js';
 import { enqueueReminder } from '../services/slaQueue.js';
 const router = Router();
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+router.use(
+  ['/auth/register', '/auth/login', '/auth/refresh'],
+  requireDatabase,
+);
 const issue = (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -126,7 +131,7 @@ router.post('/auth/refresh', async (req, res) => {
 router.post('/auth/logout', auth, (req, res) =>
   res.json({ message: 'Logged out' }),
 );
-router.get('/auth/me', auth, async (req, res, next) => {
+router.get('/auth/me', auth, requireDatabase, async (req, res, next) => {
   try {
     const u = await User.findOne({
       _id: req.user.id,
@@ -139,7 +144,7 @@ router.get('/auth/me', auth, async (req, res, next) => {
     next(e);
   }
 });
-router.use(auth, tenant);
+router.use(auth, tenant, requireDatabase);
 router.get('/tickets', async (req, res, next) => {
   try {
     const q = ticketScope(req.user, req.organizationId);

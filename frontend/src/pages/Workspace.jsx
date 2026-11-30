@@ -28,7 +28,8 @@ import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 function useRows(endpoint, fallback = []) {
   const [rows, setRows] = useState(fallback),
-    [offline, setOffline] = useState(false);
+    [offline, setOffline] = useState(false),
+    [loadError, setLoadError] = useState('');
   const requestVersion = useRef(0);
   useEffect(() => {
     const version = ++requestVersion.current;
@@ -45,12 +46,27 @@ function useRows(endpoint, fallback = []) {
         if (
           !responseRows ||
           responseRows.some((item) => !item || typeof item !== 'object')
-        ) throw new Error('Unexpected list response');
+        ) {
+          const error = new Error('Unexpected list response');
+          error.invalidResponse = true;
+          throw error;
+        }
         setRows(responseRows);
         setOffline(false);
+        setLoadError('');
       })
-      .catch(() => {
-        if (mounted && version === requestVersion.current) setOffline(true);
+      .catch((error) => {
+        if (!mounted || version !== requestVersion.current) return;
+        const unavailable = !error.response && !error.invalidResponse;
+        setOffline(unavailable);
+        setLoadError(
+          unavailable
+            ? ''
+            : error.response?.data?.message ||
+                error.message ||
+                'Could not load data',
+        );
+        if (!unavailable) setRows([]);
       });
     return () => {
       mounted = false;
@@ -85,10 +101,10 @@ function useRows(endpoint, fallback = []) {
     setOffline(false);
   }
 
-  return [rows, offline, appendRow, updateRow];
+  return [rows, offline, appendRow, updateRow, loadError];
 }
 export function Customers() {
-  const [rows, offline, appendRow] = useRows('/customers', []),
+  const [rows, offline, appendRow, , loadError] = useRows('/customers', []),
     [q, setQ] = useState(''),
     [modal, setModal] = useState(false),
     [saving, setSaving] = useState(false),
@@ -121,11 +137,12 @@ export function Customers() {
       setModal(false);
       setName('');
       setEmail('');
-    } catch {
+    } catch (error) {
       toast.error(
-        offline
-          ? 'API unavailable; customer data is not mocked.'
-          : 'Could not add customer',
+        error.response?.data?.message ||
+          (offline
+            ? 'API unavailable; customer data is not mocked.'
+            : 'Could not add customer'),
       );
     } finally {
       setSaving(false);
@@ -148,6 +165,7 @@ export function Customers() {
           Customer directory unavailable while the API is offline.
         </div>
       )}
+      {loadError && <div className="demo-banner">{loadError}</div>}
       <div className="panel">
         <div className="ticket-toolbar">
           <div className="search-field">
@@ -246,7 +264,7 @@ export function Customers() {
   );
 }
 export function Team() {
-  const [rows, offline, appendRow, updateRow] = useRows('/team', []),
+  const [rows, offline, appendRow, updateRow, loadError] = useRows('/team', []),
     [modal, setModal] = useState(false),
     [saving, setSaving] = useState(false),
     [updatingIds, setUpdatingIds] = useState(() => new Set()),
@@ -274,11 +292,10 @@ export function Team() {
       setModal(false);
       setName('');
       setEmail('');
-    } catch {
+    } catch (error) {
       toast.error(
-        offline
-          ? 'API unavailable; invite not sent.'
-          : 'Could not invite teammate',
+        error.response?.data?.message ||
+          (offline ? 'API unavailable; invite not sent.' : 'Could not invite teammate'),
       );
     } finally {
       setSaving(false);
@@ -293,8 +310,8 @@ export function Team() {
       });
       updateRow(data);
       toast.success('Team member updated');
-    } catch {
-      toast.error('Could not update team member');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not update team member');
     } finally {
       setUpdatingIds((current) => {
         const next = new Set(current);
@@ -320,6 +337,7 @@ export function Team() {
           Team data unavailable while the API is offline.
         </div>
       )}
+      {loadError && <div className="demo-banner">{loadError}</div>}
       <div className="metric-grid three">
         <div className="metric-card">
           <div className="metric-top">
@@ -669,13 +687,16 @@ export function Settings() {
       categories: 'General, Billing, Technical',
       notifications: true,
     }),
-    [offline, setOffline] = useState(false);
+    [offline, setOffline] = useState(false),
+    [settingsError, setSettingsError] = useState('');
   useEffect(() => {
     api
       .get('/settings')
       .then((r) => {
-        if (!r.data || typeof r.data !== 'object') {
-          throw new Error('Invalid settings response');
+        if (!r.data || typeof r.data !== 'object' || Array.isArray(r.data)) {
+          const error = new Error('Invalid settings response');
+          error.invalidResponse = true;
+          throw error;
         }
         setProfile((p) => ({
           ...p,
@@ -685,7 +706,13 @@ export function Settings() {
             : p.categories,
         }));
       })
-      .catch(() => setOffline(true));
+      .catch((error) => {
+        setOffline(!error.response && !error.invalidResponse);
+        setSettingsError(
+          error.response?.data?.message ||
+            (error.invalidResponse ? error.message : ''),
+        );
+      });
   }, []);
   async function save(e) {
     e.preventDefault();
@@ -738,6 +765,7 @@ export function Settings() {
           Settings are unavailable while the API is offline.
         </div>
       )}
+      {settingsError && <div className="demo-banner">{settingsError}</div>}
       <form onSubmit={save}>
         <div className="panel settings-panel">
           <div className="settings-title">
@@ -822,7 +850,7 @@ export function Settings() {
   );
 }
 export function Portal() {
-  const [rows, offline] = useRows('/tickets', mockCustomerTickets);
+  const [rows, offline, , , loadError] = useRows('/tickets', mockCustomerTickets);
   return (
     <section className="content">
       <div className="page-heading">
@@ -840,6 +868,7 @@ export function Portal() {
           Demo data · API is unavailable. Requests are read-only.
         </div>
       )}
+      {loadError && <div className="demo-banner">{loadError}</div>}
       <div className="panel">
         <div className="panel-heading pad">
           <div>

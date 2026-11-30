@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import mongoose from 'mongoose';
 import swaggerUi from 'swagger-ui-express';
 import routes from './routes/index.js';
 import { errors, notFound } from './middleware/errors.js';
@@ -24,7 +25,13 @@ app.use(
     legacyHeaders: false,
   }),
 );
-app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+app.get('/api/health', (req, res) => {
+  const connected = mongoose.connection.readyState === 1;
+  res.status(connected ? 200 : 503).json({
+    status: connected ? 'ok' : 'unavailable',
+    database: connected ? 'connected' : 'disconnected',
+  });
+});
 app.use('/api', routes);
 app.use(
   '/api-docs',

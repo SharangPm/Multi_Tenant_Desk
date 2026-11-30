@@ -1,13 +1,15 @@
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
+import { jest } from '@jest/globals';
 import app from '../src/app.js';
 import { ticketScope } from '../src/routes/index.js';
 import { tenant } from '../src/middleware/auth.js';
+import { errors } from '../src/middleware/errors.js';
 describe('ResolveDesk API boundary', () => {
   test('health endpoint is public', async () => {
     const r = await request(app).get('/api/health');
-    expect(r.status).toBe(200);
-    expect(r.body.status).toBe('ok');
+    expect(r.status).toBe(503);
+    expect(r.body).toEqual({ status: 'unavailable', database: 'disconnected' });
   });
   test('ticket routes require authentication', async () => {
     const r = await request(app).get('/api/tickets');
@@ -24,7 +26,7 @@ describe('ResolveDesk API boundary', () => {
     expect(r.status).toBe(401);
     expect(r.body).toEqual({ message: 'Authentication required' });
   });
-  test('authenticated ticket creation validates input before database access', async () => {
+  test('database-dependent ticket requests fail explicitly when MongoDB is unavailable', async () => {
     const token = jwt.sign(
       { id: 'u', organizationId: 'org', role: 'Customer' },
       process.env.JWT_ACCESS_SECRET || 'dev-access-secret',
@@ -32,7 +34,8 @@ describe('ResolveDesk API boundary', () => {
     const r = await request(app)
       .post('/api/tickets')
       .set('Authorization', `Bearer ${token}`);
-    expect(r.status).toBe(400);
+    expect(r.status).toBe(503);
+    expect(r.body).toEqual({ message: 'Database unavailable' });
   });
   test('ticket scope limits customers to their own tenant records', () => {
     expect(
@@ -49,5 +52,18 @@ describe('ResolveDesk API boundary', () => {
     };
     tenant(req, {}, () => {});
     expect(req.organizationId).toBe('trusted-organization');
+  });
+  test('database connection failures return a clear 503 response', () => {
+    const error = new Error('connection unavailable');
+    error.name = 'MongooseServerSelectionError';
+    const res = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    };
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    errors(error, {}, res, () => {});
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith({ message: 'Database unavailable' });
+    log.mockRestore();
   });
 });

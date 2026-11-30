@@ -174,9 +174,11 @@ export default function Tickets() {
       }
       setSelected(data.ticket);
       setMessages(data.messages);
-    } catch {
+    } catch (error) {
       setMessages([]);
-      toast.error('Could not load ticket conversation');
+      toast.error(
+        error.response?.data?.message || 'Could not load ticket conversation',
+      );
     }
   }
   async function sendReply(e) {
@@ -188,11 +190,12 @@ export default function Tickets() {
       setReply('');
       await openTicket(selected);
       load();
-    } catch {
+    } catch (error) {
       toast.error(
-        offline
-          ? 'Demo mode is read-only. Reconnect to reply.'
-          : 'Could not send reply',
+        error.response?.data?.message ||
+          (offline
+            ? 'Demo mode is read-only. Reconnect to reply.'
+            : 'Could not send reply'),
       );
     }
   }
@@ -202,9 +205,10 @@ export default function Tickets() {
       setSelected({ ...selected, [field]: value });
       toast.success('Ticket updated');
       load();
-    } catch {
+    } catch (error) {
       toast.error(
-        offline ? 'Demo mode is read-only.' : 'Could not update ticket',
+        error.response?.data?.message ||
+          (offline ? 'Demo mode is read-only.' : 'Could not update ticket'),
       );
     }
   }

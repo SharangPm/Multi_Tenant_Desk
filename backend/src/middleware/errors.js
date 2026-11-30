@@ -3,6 +3,14 @@ export function notFound(req, res) {
 }
 export function errors(err, req, res, next) {
   console.error(err);
+  if (
+    ['MongooseServerSelectionError', 'MongoNetworkError', 'MongoNetworkTimeoutError'].includes(
+      err.name,
+    ) ||
+    /buffering timed out/i.test(err.message || '')
+  ) {
+    return res.status(503).json({ message: 'Database unavailable' });
+  }
   if (err.code === 11000) {
     return res.status(409).json({ message: 'A record with that email exists' });
   }

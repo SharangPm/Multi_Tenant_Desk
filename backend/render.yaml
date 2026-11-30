@@ -3,6 +3,7 @@ services:
     name: resolvedesk-api
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /api/health
     envVars:
       - key: MONGO_URI
         sync: false
