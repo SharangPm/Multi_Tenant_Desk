@@ -1,9 +1,10 @@
 export default function StatusBadge({ value }) {
+  const label = typeof value === 'string' ? value : '';
   return (
     <span
-      className={`pill ${(value || '').toLowerCase().replaceAll(' ', '-')}`}
+      className={`pill ${label.toLowerCase().replaceAll(' ', '-')}`}
     >
-      {value}
+      {label}
     </span>
   );
 }

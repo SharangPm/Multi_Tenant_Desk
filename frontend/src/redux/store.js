@@ -1,11 +1,27 @@
 import { configureStore, createSlice } from '@reduxjs/toolkit';
+function readStoredUser() {
+  try {
+    const user = JSON.parse(localStorage.getItem('user') || 'null');
+    return user && typeof user === 'object' && typeof user.role === 'string'
+      ? user
+      : null;
+  } catch {
+    localStorage.removeItem('user');
+    return null;
+  }
+}
 const session = createSlice({
   name: 'session',
-  initialState: { user: JSON.parse(localStorage.getItem('user') || 'null') },
+  initialState: { user: readStoredUser() },
   reducers: {
     setUser: (s, a) => {
-      s.user = a.payload;
-      if (a.payload) localStorage.setItem('user', JSON.stringify(a.payload));
+      const user =
+        a.payload && typeof a.payload === 'object' &&
+        typeof a.payload.role === 'string'
+          ? a.payload
+          : null;
+      s.user = user;
+      if (user) localStorage.setItem('user', JSON.stringify(user));
       else localStorage.removeItem('user');
     },
   },

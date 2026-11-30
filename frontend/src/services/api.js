@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { setUser, store } from '../redux/store';
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:4000/api',
 });
@@ -13,6 +14,7 @@ api.interceptors.response.use(
     if (e.response?.status === 401) {
       localStorage.removeItem('accessToken');
       localStorage.removeItem('refreshToken');
+      store.dispatch(setUser(null));
     }
     return Promise.reject(e);
   },

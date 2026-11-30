@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../services/api';
 import { mockTickets, mockCustomerTickets } from '../data/mock';
@@ -16,6 +17,7 @@ import {
 export default function Tickets() {
   const [tickets, setTickets] = useState([]),
     [customers, setCustomers] = useState([]),
+    [customerError, setCustomerError] = useState(''),
     [customerId, setCustomerId] = useState(''),
     [messages, setMessages] = useState([]),
     [search, setSearch] = useState(''),
@@ -29,63 +31,107 @@ export default function Tickets() {
     [reply, setReply] = useState(''),
     [modal, setModal] = useState(false),
     [offline, setOffline] = useState(false),
+    [requestError, setRequestError] = useState(''),
+    [loading, setLoading] = useState(true),
     [page, setPage] = useState(1),
     [pages, setPages] = useState(0),
     [total, setTotal] = useState(0),
     [params, setParams] = useSearchParams();
+  const loadVersion = useRef(0);
+  const user = useSelector((state) => state.session.user);
+  const isCustomer = user?.role === 'Customer';
   useEffect(() => {
+    const controller = new AbortController();
     if (params.get('new')) {
       setModal(true);
       setParams({});
     }
-    load();
-    if (JSON.parse(localStorage.getItem('user') || '{}').role !== 'Customer') {
+    if (!isCustomer) {
       api
-        .get('/customers')
-        .then(({ data }) => setCustomers(data))
-        .catch(() => setCustomers([]));
+        .get('/customers', { signal: controller.signal })
+        .then(({ data }) => {
+          if (
+            !Array.isArray(data) ||
+            data.some((customer) => !customer || typeof customer !== 'object')
+          ) throw new Error('Invalid customer response');
+          setCustomers(data);
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return;
+          setCustomers([]);
+          setCustomerError(
+            error.response?.data?.message || 'Could not load customers',
+          );
+        });
     }
-  }, []);
+    return () => controller.abort();
+  }, [isCustomer]);
+  useEffect(() => {
+    const timer = setTimeout(() => load(page), search ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [page, search, status, priority]);
   async function load(requestedPage = page) {
+    const version = ++loadVersion.current;
+    setLoading(true);
     try {
       const { data } = await api.get('/tickets', {
-        params: { page: requestedPage },
+        params: {
+          page: requestedPage,
+          ...(search ? { search } : {}),
+          ...(status !== 'All status' ? { status } : {}),
+          ...(priority !== 'All priorities' ? { priority } : {}),
+        },
       });
-      if (!Array.isArray(data?.items)) throw new Error('Invalid ticket response');
+      if (version !== loadVersion.current) return;
+      if (
+        !Array.isArray(data?.items) ||
+        data.items.some((ticket) => !ticket || typeof ticket !== 'object') ||
+        !Number.isSafeInteger(data.total) ||
+        data.total < 0 ||
+        !Number.isSafeInteger(data.page) ||
+        data.page < 1 ||
+        !Number.isSafeInteger(data.pages) ||
+        data.pages !== Math.ceil(data.total / 10) ||
+        (data.pages > 0 && data.page > data.pages) ||
+        (data.pages === 0 && data.page !== 1)
+      ) {
+        const error = new Error('The server returned an invalid ticket list');
+        error.invalidResponse = true;
+        throw error;
+      }
       setTickets(data.items);
-      setPage(
-        Number.isInteger(data.page) && data.page > 0 ? data.page : requestedPage,
-      );
-      setPages(Number.isInteger(data.pages) && data.pages > 0 ? data.pages : 0);
-      setTotal(Number.isFinite(data.total) && data.total >= 0 ? data.total : 0);
+      setPage(data.page);
+      setPages(data.pages);
+      setTotal(data.total);
       setOffline(false);
-    } catch {
-      const isCustomer =
-        JSON.parse(localStorage.getItem('user') || '{}').role === 'Customer';
+      setRequestError('');
+      setLoading(false);
+    } catch (error) {
+      if (version !== loadVersion.current) return;
+      if (error.response || error.invalidResponse) {
+        setRequestError(
+          error.response?.data?.message || error.message || 'Could not load tickets',
+        );
+        setOffline(false);
+        setLoading(false);
+        return;
+      }
       setTickets(isCustomer ? mockCustomerTickets : mockTickets);
       setPage(1);
       setPages(1);
       setTotal((isCustomer ? mockCustomerTickets : mockTickets).length);
       setOffline(true);
+      setRequestError('');
+      setLoading(false);
     }
   }
   const visible = useMemo(
-    () =>
-      tickets.filter(
-        (t) =>
-          (!search ||
-            `${t.subject} ${t.customerId?.name}`
-              .toLowerCase()
-              .includes(search.toLowerCase())) &&
-          (status === 'All status' || t.status === status) &&
-          (priority === 'All priorities' || t.priority === priority),
-      ),
-    [tickets, search, status, priority],
+    () => tickets,
+    [tickets],
   );
   async function create(e) {
     e.preventDefault();
-    const role = JSON.parse(localStorage.getItem('user') || '{}').role;
-    if (role !== 'Customer' && !customerId) {
+    if (!isCustomer && !customerId) {
       toast.error('Choose a customer for this ticket');
       return;
     }
@@ -95,7 +141,7 @@ export default function Tickets() {
         description,
         priority: ticketPriority,
         category,
-        ...(role === 'Customer' ? {} : { customerId }),
+        ...(isCustomer ? {} : { customerId }),
       });
       toast.success('Ticket created');
       setModal(false);
@@ -118,14 +164,21 @@ export default function Tickets() {
     setMessages([]);
     try {
       const { data } = await api.get(`/tickets/${ticket._id}`);
+      if (
+        !data?.ticket ||
+        typeof data.ticket !== 'object' ||
+        !Array.isArray(data.messages) ||
+        data.messages.some((message) => !message || typeof message !== 'object')
+      ) {
+        throw new Error('Invalid ticket detail response');
+      }
       setSelected(data.ticket);
       setMessages(data.messages);
     } catch {
       setMessages([]);
+      toast.error('Could not load ticket conversation');
     }
   }
-  const isCustomer =
-    JSON.parse(localStorage.getItem('user') || '{}').role === 'Customer';
   async function sendReply(e) {
     e.preventDefault();
     if (!reply.trim()) return;
@@ -172,6 +225,7 @@ export default function Tickets() {
           Demo data · API is unavailable. Changes are disabled while offline.
         </div>
       )}
+      {requestError && <div className="demo-banner">{requestError}</div>}
       <div className="panel tickets-panel">
         <div className="ticket-toolbar">
           <div className="search-field">
@@ -179,13 +233,22 @@ export default function Tickets() {
             <input
               placeholder="Search tickets…"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setPage(1);
+                setSearch(e.target.value);
+              }}
             />
             <kbd>⌘ K</kbd>
           </div>
           <div className="filters">
             <SlidersHorizontal size={16} />
-            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+            <select
+              value={status}
+              onChange={(e) => {
+                setPage(1);
+                setStatus(e.target.value);
+              }}
+            >
               <option>All status</option>
               {['Open', 'In Progress', 'Pending', 'Resolved', 'Closed'].map(
                 (x) => (
@@ -195,7 +258,10 @@ export default function Tickets() {
             </select>
             <select
               value={priority}
-              onChange={(e) => setPriority(e.target.value)}
+              onChange={(e) => {
+                setPage(1);
+                setPriority(e.target.value);
+              }}
             >
               <option>All priorities</option>
               {['Low', 'Medium', 'High', 'Urgent'].map((x) => (
@@ -243,7 +309,7 @@ export default function Tickets() {
                     <StatusBadge value={t.status} />
                   </td>
                   <td>
-                    <span className={`priority ${t.priority?.toLowerCase()}`}>
+                    <span className={`priority ${typeof t.priority === 'string' ? t.priority.toLowerCase() : ''}`}>
                       <i />
                       {t.priority}
                     </span>
@@ -263,8 +329,10 @@ export default function Tickets() {
           {!visible.length && (
             <div className="empty-state">
               <Search size={30} />
-              <h3>No tickets found</h3>
-              <p>Try adjusting your filters or create a new ticket.</p>
+              <h3>{loading ? 'Loading tickets…' : 'No tickets found'}</h3>
+              {!loading && (
+                <p>Try adjusting your filters or create a new ticket.</p>
+              )}
             </div>
           )}
         </div>
@@ -278,14 +346,14 @@ export default function Tickets() {
           <div className="pager">
             <button
               disabled={page <= 1 || offline}
-              onClick={() => load(page - 1)}
+              onClick={() => setPage((current) => current - 1)}
             >
               Previous
             </button>
             <button className="current-page" disabled>{page}</button>
             <button
               disabled={offline || pages === 0 || page >= pages}
-              onClick={() => load(page + 1)}
+              onClick={() => setPage((current) => current + 1)}
             >
               Next
             </button>
@@ -313,21 +381,26 @@ export default function Tickets() {
               </button>
             </div>
             {!isCustomer && (
-              <label>
-                Customer
-                <select
-                  required
-                  value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
-                >
-                  <option value="">Choose a customer</option>
-                  {customers.map((customer) => (
-                    <option key={customer._id} value={customer._id}>
-                      {customer.name} ({customer.email})
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <>
+                {customerError && (
+                  <div className="demo-banner">{customerError}</div>
+                )}
+                <label>
+                  Customer
+                  <select
+                    required
+                    value={customerId}
+                    onChange={(e) => setCustomerId(e.target.value)}
+                  >
+                    <option value="">Choose a customer</option>
+                    {customers.map((customer) => (
+                      <option key={customer._id || customer.id} value={customer._id || customer.id}>
+                        {customer.name} ({customer.email})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
             )}
             <label>
               Subject

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { api } from '../services/api';
 import { mockTickets, mockCustomerTickets } from '../data/mock';
 import StatusBadge from '../components/StatusBadge';
@@ -35,15 +36,42 @@ const volume = [
   { day: 'Sun', created: 19, resolved: 21 },
 ];
 export default function Dashboard() {
+  const user = useSelector((state) => state.session.user);
   const [data, setData] = useState(null),
-    [offline, setOffline] = useState(false);
+    [offline, setOffline] = useState(false),
+    [requestError, setRequestError] = useState('');
   useEffect(() => {
+    const controller = new AbortController();
     api
-      .get('/dashboard')
-      .then((r) => setData(r.data))
-      .catch(() => {
-        const isCustomer =
-          JSON.parse(localStorage.getItem('user') || '{}').role === 'Customer';
+      .get('/dashboard', { signal: controller.signal })
+      .then((r) => {
+        const result = r.data;
+        const validMetrics =
+          result?.metrics &&
+          ['total', 'open', 'inProgress', 'resolved', 'overdue'].every(
+            (key) => Number.isFinite(result.metrics[key]),
+          );
+        if (
+          !validMetrics ||
+          !Array.isArray(result.recent) ||
+          !Array.isArray(result.agents)
+        ) {
+          const error = new Error('The server returned invalid dashboard data');
+          error.invalidResponse = true;
+          throw error;
+        }
+        setData(result);
+        setRequestError('');
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (error.response || error.invalidResponse) {
+          setRequestError(
+            error.response?.data?.message || error.message || 'Could not load dashboard',
+          );
+          return;
+        }
+        const isCustomer = user?.role === 'Customer';
         const recent = isCustomer ? mockCustomerTickets : mockTickets;
         setOffline(true);
         setData({
@@ -72,21 +100,32 @@ export default function Dashboard() {
           activity: [],
         });
       });
+    return () => controller.abort();
   }, []);
   if (!data)
     return (
       <div className="content">
-        <div className="skeleton hero" />
-        <div className="metric-grid">
-          {[1, 2, 3, 4].map((x) => (
-            <div className="skeleton" key={x} />
-          ))}
-        </div>
+        {requestError ? (
+          <div className="demo-banner">Dashboard unavailable: {requestError}</div>
+        ) : (
+          <>
+            <div className="skeleton hero" />
+            <div className="metric-grid">
+              {[1, 2, 3, 4].map((x) => (
+                <div className="skeleton" key={x} />
+              ))}
+            </div>
+          </>
+        )}
       </div>
     );
   const m = data?.metrics || {};
-  const recentTickets = Array.isArray(data?.recent) ? data.recent : [];
-  const agents = Array.isArray(data?.agents) ? data.agents : [];
+  const recentTickets = Array.isArray(data?.recent)
+    ? data.recent.filter((item) => item && typeof item === 'object')
+    : [];
+  const agents = Array.isArray(data?.agents)
+    ? data.agents.filter((item) => item && typeof item === 'object')
+    : [];
   return (
     <section className="content">
       <div className="page-heading">
@@ -94,9 +133,7 @@ export default function Dashboard() {
           <div className="eyebrow">MONDAY, OCTOBER 12, 2026</div>
           <h1>
             Good morning,{' '}
-            {JSON.parse(localStorage.getItem('user') || '{}').name?.split(
-              ' ',
-            )[0] || 'Avery'}{' '}
+            {user?.name?.split(' ')[0] || 'Avery'}{' '}
             <span>✦</span>
           </h1>
           <p>Here’s what’s happening with your support team today.</p>
@@ -207,9 +244,9 @@ export default function Dashboard() {
               <h3>Ticket status</h3>
               <p>Distribution by current status</p>
             </div>
-            <button className="icon-button">
+            <Link className="icon-button" to="/tickets">
               <ArrowUpRight size={17} />
-            </button>
+            </Link>
           </div>
           <div className="chart">
             <ResponsiveContainer>
@@ -273,7 +310,7 @@ export default function Dashboard() {
                       <StatusBadge value={t.status} />
                     </td>
                     <td>
-                      <span className={`priority ${t.priority?.toLowerCase()}`}>
+                      <span className={`priority ${typeof t.priority === 'string' ? t.priority.toLowerCase() : ''}`}>
                         <i />
                         {t.priority}
                       </span>
@@ -297,10 +334,12 @@ export default function Dashboard() {
           {agents.map((a, i) => (
             <div className="agent-row" key={a.name}>
               <div className={`avatar av${i}`}>
-                {a.name
-                  .split(' ')
-                  .map((x) => x[0])
-                  .join('')}
+                {typeof a.name === 'string'
+                  ? a.name
+                      .split(' ')
+                      .map((x) => x[0])
+                      .join('')
+                  : ''}
               </div>
               <div className="agent-name">
                 <b>{a.name}</b>

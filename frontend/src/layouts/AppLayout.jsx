@@ -79,6 +79,7 @@ export default function AppLayout() {
             onClick={() => {
               dispatch(setUser(null));
               localStorage.removeItem('accessToken');
+              localStorage.removeItem('refreshToken');
               navigate('/login');
             }}
           >

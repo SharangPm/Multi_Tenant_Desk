@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { body, validationResult } from 'express-validator';
 import { Organization, User, Ticket, TicketMessage } from '../models/index.js';
 import { auth, allow, tenant } from '../middleware/auth.js';
 import { enqueueReminder } from '../services/slaQueue.js';
 const router = Router();
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const issue = (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -144,23 +146,34 @@ router.get('/tickets', async (req, res, next) => {
     if (req.query.status) q.status = req.query.status;
     if (req.query.priority) q.priority = req.query.priority;
     if (req.query.assigneeId) q.assigneeId = req.query.assigneeId;
-    if (req.query.search)
+    if (req.query.search) {
+      const search = escapeRegex(req.query.search);
+      const matchingCustomers = await User.find({
+        organizationId: req.organizationId,
+        role: 'Customer',
+        name: new RegExp(search, 'i'),
+      }).distinct('_id');
       q.$or = [
-        { subject: new RegExp(req.query.search, 'i') },
-        { description: new RegExp(req.query.search, 'i') },
+        { subject: new RegExp(search, 'i') },
+        { description: new RegExp(search, 'i') },
+        { customerId: { $in: matchingCustomers } },
       ];
-    const page = Math.max(1, +req.query.page || 1),
-      limit = Math.min(100, +req.query.limit || 10);
-    const [items, total] = await Promise.all([
-      Ticket.find(q)
-        .populate('customerId', 'name email')
-        .populate('assigneeId', 'name')
-        .sort({ updatedAt: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit),
-      Ticket.countDocuments(q),
-    ]);
-    res.json({ items, total, page, pages: Math.ceil(total / limit) });
+    }
+    const requestedPage = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, Number.parseInt(req.query.limit, 10) || 10),
+    );
+    const total = await Ticket.countDocuments(q);
+    const pages = Math.ceil(total / limit);
+    const page = pages ? Math.min(requestedPage, pages) : 1;
+    const items = await Ticket.find(q)
+      .populate('customerId', 'name email')
+      .populate('assigneeId', 'name')
+      .sort({ updatedAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit);
+    res.json({ items, total, page, pages });
   } catch (e) {
     next(e);
   }
@@ -345,7 +358,7 @@ router.get('/customers', allow('Admin', 'Agent'), async (req, res, next) => {
         organizationId: req.organizationId,
         role: 'Customer',
         ...(req.query.search
-          ? { name: new RegExp(req.query.search, 'i') }
+          ? { name: new RegExp(escapeRegex(req.query.search), 'i') }
           : {}),
       })
         .select('-password')
@@ -444,6 +457,13 @@ router.patch('/team/:id', allow('Admin'), async (req, res, next) => {
 router.get('/dashboard', async (req, res, next) => {
   try {
     const q = ticketScope(req.user, req.organizationId);
+    const aggregateScope = {
+      ...q,
+      organizationId: new mongoose.Types.ObjectId(req.organizationId),
+      ...(req.user.role === 'Customer'
+        ? { customerId: new mongoose.Types.ObjectId(req.user.id) }
+        : {}),
+    };
     const [
       total,
       open,
@@ -472,7 +492,7 @@ router.get('/dashboard', async (req, res, next) => {
         'name availability',
       ),
       Ticket.aggregate([
-        { $match: q },
+        { $match: aggregateScope },
         { $group: { _id: '$status', value: { $sum: 1 } } },
       ]),
     ]);
@@ -488,7 +508,13 @@ router.get('/dashboard', async (req, res, next) => {
 });
 router.get('/analytics', allow('Admin', 'Agent'), async (req, res, next) => {
   try {
-    const q = { organizationId: req.organizationId };
+    const daysByPeriod = { '7d': 7, '30d': 30, '90d': 90 };
+    const days = daysByPeriod[req.query.period] || daysByPeriod['30d'];
+    const organizationId = new mongoose.Types.ObjectId(req.organizationId);
+    const q = {
+      organizationId,
+      createdAt: { $gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000) },
+    };
     const [byStatus, byPriority, byAgent, all, total] = await Promise.all([
       Ticket.aggregate([
         { $match: q },
@@ -504,8 +530,20 @@ router.get('/analytics', allow('Admin', 'Agent'), async (req, res, next) => {
         {
           $lookup: {
             from: 'users',
-            localField: '_id',
-            foreignField: '_id',
+            let: { agentId: '$_id' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ['$_id', '$$agentId'] },
+                      { $eq: ['$organizationId', organizationId] },
+                    ],
+                  },
+                },
+              },
+              { $project: { name: 1 } },
+            ],
             as: 'agent',
           },
         },
@@ -554,6 +592,7 @@ router.patch('/profile', async (req, res, next) => {
       _id: req.user.id,
       organizationId: req.organizationId,
     });
+    if (!u) return res.status(404).json({ message: 'User not found' });
     if (req.body.name) u.name = req.body.name;
     if (req.body.password) {
       if (

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { setUser } from '../redux/store';
 import { api } from '../services/api';
 import { mockCustomerTickets } from '../data/mock';
 import StatusBadge from '../components/StatusBadge';
@@ -40,7 +42,10 @@ function useRows(endpoint, fallback = []) {
           : Array.isArray(r.data?.items)
             ? r.data.items
             : null;
-        if (!responseRows) throw new Error('Unexpected list response');
+        if (
+          !responseRows ||
+          responseRows.some((item) => !item || typeof item !== 'object')
+        ) throw new Error('Unexpected list response');
         setRows(responseRows);
         setOffline(false);
       })
@@ -91,7 +96,9 @@ export function Customers() {
     [email, setEmail] = useState('');
   const filtered = rows.filter(
     (x) =>
-      x.name?.toLowerCase().includes(q.toLowerCase()) || x.email?.includes(q),
+      (typeof x.name === 'string' &&
+        x.name.toLowerCase().includes(q.toLowerCase())) ||
+      (typeof x.email === 'string' && x.email.includes(q)),
   );
   async function add(e) {
     e.preventDefault();
@@ -103,6 +110,9 @@ export function Customers() {
         email,
         password: 'TempPass123!',
       });
+      if (!data || typeof data !== 'object' || !(data.id || data._id)) {
+        throw new Error('Invalid customer response');
+      }
       appendRow({
         ...data,
         createdAt: data.createdAt || new Date().toISOString(),
@@ -252,6 +262,9 @@ export function Team() {
         email,
         role: 'Agent',
       });
+      if (!data || typeof data !== 'object' || !(data.id || data._id)) {
+        throw new Error('Invalid team response');
+      }
       appendRow({
         ...data,
         availability: data.availability || 'Available',
@@ -447,19 +460,64 @@ export function Team() {
 }
 export function Reports() {
   const [data, setData] = useState(null),
-    [offline, setOffline] = useState(false);
+    [offline, setOffline] = useState(false),
+    [analyticsError, setAnalyticsError] = useState(''),
+    [period, setPeriod] = useState('30d'),
+    [loading, setLoading] = useState(true);
   useEffect(() => {
+    const controller = new AbortController();
+    setData(null);
+    setOffline(false);
+    setAnalyticsError('');
+    setLoading(true);
     api
-      .get('/analytics')
-      .then((r) => setData(r.data))
-      .catch(() => setOffline(true));
-  }, []);
-  const rows = Array.isArray(data?.byAgent) ? data.byAgent : [];
-  const byStatus = Array.isArray(data?.byStatus) ? data.byStatus : [];
+      .get('/analytics', {
+        params: { period },
+        signal: controller.signal,
+      })
+      .then((r) => {
+        if (!r.data || typeof r.data !== 'object' || Array.isArray(r.data)) {
+          const error = new Error('The server returned invalid analytics data');
+          error.invalidResponse = true;
+          throw error;
+        }
+        setData(r.data);
+        setLoading(false);
+        if (
+          !Array.isArray(r.data.byStatus) ||
+          !Array.isArray(r.data.byAgent) ||
+          !Number.isFinite(r.data.total)
+        ) {
+          setAnalyticsError('Some analytics data is unavailable.');
+        }
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setLoading(false);
+        setOffline(!error.response && !error.invalidResponse);
+        setAnalyticsError(
+          error.response?.data?.message || error.message || 'Could not load analytics',
+        );
+      });
+    return () => controller.abort();
+  }, [period]);
+  const rows = Array.isArray(data?.byAgent)
+    ? data.byAgent.filter((item) => item && typeof item === 'object')
+    : [];
+  const byStatus = Array.isArray(data?.byStatus)
+    ? data.byStatus.filter((item) => item && typeof item === 'object')
+    : null;
   const total = Number.isFinite(data?.total) ? data.total : null;
-  const resolved = byStatus.find((x) => x?._id === 'Resolved')?.count ?? 0;
+  const resolved = byStatus?.find((x) => x?._id === 'Resolved')?.count ?? 0;
   function csv() {
-    if (!data) return toast.error('Reports need an API connection to export');
+    if (loading || !data) {
+      return toast.error(
+        loading ? 'Reports are still loading' : 'Reports are unavailable to export',
+      );
+    }
+    if (!Array.isArray(data.byAgent)) {
+      return toast.error('Agent report data is unavailable to export');
+    }
     const text =
       'Agent,Resolved tickets\n' +
       rows.map((x) => `${x.name},${x.count}`).join('\n');
@@ -478,9 +536,14 @@ export function Reports() {
           <p>Understand volume, resolution trends, and team performance.</p>
         </div>
         <div className="heading-actions">
-          <select className="select-control">
-            <option>Last 30 days</option>
-            <option>Last 7 days</option>
+          <select
+            className="select-control"
+            value={period}
+            onChange={(e) => setPeriod(e.target.value)}
+          >
+            <option value="30d">Last 30 days</option>
+            <option value="7d">Last 7 days</option>
+            <option value="90d">Last 90 days</option>
           </select>
           <button className="secondary-button" onClick={csv}>
             <Download size={16} /> Export CSV
@@ -491,6 +554,10 @@ export function Reports() {
         <div className="demo-banner">
           Reports are unavailable while the API is offline.
         </div>
+      )}
+      {loading && <div className="demo-banner">Loading reports…</div>}
+      {analyticsError && !offline && (
+        <div className="demo-banner">{analyticsError}</div>
       )}
       <div className="metric-grid four">
         <div className="metric-card">
@@ -511,7 +578,7 @@ export function Reports() {
             </i>
           </div>
           <div className="metric-value">
-            {total !== null
+            {total !== null && byStatus !== null
               ? `${total ? Math.round((resolved / total) * 100) : 0}%`
               : '—'}
           </div>
@@ -549,7 +616,7 @@ export function Reports() {
           <div className="chart">
             <ResponsiveContainer>
               <AreaChart
-                data={byStatus.map((x) => ({
+                data={(byStatus || []).map((x) => ({
                   day: x._id,
                   value: x.count,
                 }))}
@@ -572,7 +639,9 @@ export function Reports() {
           </div>
           {rows.map((r, i) => (
             <div className="agent-row" key={r.name}>
-              <div className={`avatar av${i}`}>{r.name?.[0]}</div>
+                <div className={`avatar av${i}`}>
+                  {typeof r.name === 'string' ? r.name[0] : ''}
+                </div>
               <div className="agent-name">
                 <b>{r.name}</b>
                 <small>Tickets assigned</small>
@@ -591,22 +660,31 @@ export function Reports() {
   );
 }
 export function Settings() {
+  const user = useSelector((state) => state.session.user);
+  const dispatch = useDispatch();
+  const [displayName, setDisplayName] = useState(user?.name || '');
   const [profile, setProfile] = useState({
       name: '',
       sla: 24,
       categories: 'General, Billing, Technical',
+      notifications: true,
     }),
     [offline, setOffline] = useState(false);
   useEffect(() => {
     api
       .get('/settings')
-      .then((r) =>
+      .then((r) => {
+        if (!r.data || typeof r.data !== 'object') {
+          throw new Error('Invalid settings response');
+        }
         setProfile((p) => ({
           ...p,
           ...r.data,
-          categories: r.data.categories?.join(', '),
-        })),
-      )
+          categories: Array.isArray(r.data.categories)
+            ? r.data.categories.join(', ')
+            : p.categories,
+        }));
+      })
       .catch(() => setOffline(true));
   }, []);
   async function save(e) {
@@ -616,20 +694,35 @@ export function Settings() {
         name: profile.name,
         sla: Number(profile.sla),
         categories: profile.categories.split(',').map((x) => x.trim()),
+        notifications: profile.notifications,
       });
-      toast.success('Settings saved');
-    } catch {
-      try {
-        await api.patch('/profile', { name: profile.name });
-        toast.success('Profile updated');
-      } catch {
-        toast.error(
-          offline
+    } catch (error) {
+      toast.error(
+        error.response?.data?.message ||
+          (offline
             ? 'Settings unavailable while API is offline'
-            : 'Could not save settings',
+            : 'Could not save settings'),
+      );
+      return;
+    }
+    if (displayName.trim() && displayName.trim() !== user?.name) {
+      try {
+        const { data } = await api.patch('/profile', {
+          name: displayName.trim(),
+        });
+        if (typeof data?.name !== 'string') {
+          throw new Error('Invalid profile response');
+        }
+        dispatch(setUser({ ...user, ...data }));
+      } catch (error) {
+        toast.error(
+          error.response?.data?.message ||
+            'Organization settings saved, but profile update failed',
         );
+        return;
       }
     }
+    toast.success('Settings saved');
   }
   return (
     <section className="content">
@@ -695,8 +788,8 @@ export function Settings() {
           <label>
             Display name
             <input
-              value={profile.name || ''}
-              onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
             />
           </label>
           <div className="settings-title spaced">
@@ -709,7 +802,14 @@ export function Settings() {
             </div>
           </div>
           <label className="toggle-line">
-            Email ticket notifications <input type="checkbox" defaultChecked />
+            Email ticket notifications{' '}
+            <input
+              type="checkbox"
+              checked={profile.notifications ?? true}
+              onChange={(e) =>
+                setProfile({ ...profile, notifications: e.target.checked })
+              }
+            />
           </label>
           <div className="modal-actions">
             <button className="primary-button">
@@ -767,7 +867,7 @@ export function Portal() {
                     <StatusBadge value={t.status} />
                   </td>
                   <td>
-                    <span className={`priority ${t.priority?.toLowerCase()}`}>
+                    <span className={`priority ${typeof t.priority === 'string' ? t.priority.toLowerCase() : ''}`}>
                       <i />
                       {t.priority}
                     </span>

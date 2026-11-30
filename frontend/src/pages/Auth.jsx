@@ -52,6 +52,15 @@ export default function Auth({ register = false }) {
         register ? '/auth/register' : '/auth/login',
         form,
       );
+      if (
+        !data?.user || typeof data.user.role !== 'string' ||
+        typeof data.accessToken !== 'string' ||
+        typeof data.refreshToken !== 'string'
+      ) {
+        const error = new Error('The server returned an invalid sign-in response');
+        error.invalidResponse = true;
+        throw error;
+      }
       localStorage.setItem('accessToken', data.accessToken);
       localStorage.setItem('refreshToken', data.refreshToken);
       dispatch(setUser(data.user));
@@ -60,10 +69,13 @@ export default function Auth({ register = false }) {
     } catch (err) {
       if (
         !register &&
+        !err.invalidResponse &&
         !err.response &&
         form.email === 'admin@acme.demo' &&
         form.password === 'Resolve123!'
       ) {
+        localStorage.removeItem('accessToken');
+        localStorage.removeItem('refreshToken');
         dispatch(setUser(mockUser));
         navigate('/dashboard');
         toast('Demo mode: API is offline', { icon: 'ℹ️' });
@@ -78,6 +90,8 @@ export default function Auth({ register = false }) {
   }
 
   function demoLogin(role) {
+    localStorage.removeItem('accessToken');
+    localStorage.removeItem('refreshToken');
     if (role === 'Customer') {
       dispatch(
         setUser({
