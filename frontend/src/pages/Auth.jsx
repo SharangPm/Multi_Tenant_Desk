@@ -82,6 +82,7 @@ export default function Auth({ register = false }) {
       } else
         toast.error(
           err.response?.data?.message ||
+            (err.invalidResponse ? err.message : null) ||
             'Could not connect. Demo access: admin@acme.demo / Resolve123!',
         );
     } finally {
