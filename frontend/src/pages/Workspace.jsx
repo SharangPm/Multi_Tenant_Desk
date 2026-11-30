@@ -35,7 +35,13 @@ function useRows(endpoint, fallback = []) {
       .get(endpoint)
       .then((r) => {
         if (!mounted || version !== requestVersion.current) return;
-        setRows(Array.isArray(r.data) ? r.data : r.data.items || []);
+        const responseRows = Array.isArray(r.data)
+          ? r.data
+          : Array.isArray(r.data?.items)
+            ? r.data.items
+            : null;
+        if (!responseRows) throw new Error('Unexpected list response');
+        setRows(responseRows);
         setOffline(false);
       })
       .catch(() => {
@@ -448,7 +454,10 @@ export function Reports() {
       .then((r) => setData(r.data))
       .catch(() => setOffline(true));
   }, []);
-  const rows = data?.byAgent || [];
+  const rows = Array.isArray(data?.byAgent) ? data.byAgent : [];
+  const byStatus = Array.isArray(data?.byStatus) ? data.byStatus : [];
+  const total = Number.isFinite(data?.total) ? data.total : null;
+  const resolved = byStatus.find((x) => x?._id === 'Resolved')?.count ?? 0;
   function csv() {
     if (!data) return toast.error('Reports need an API connection to export');
     const text =
@@ -491,7 +500,7 @@ export function Reports() {
               <ChartNoAxesCombined size={17} />
             </i>
           </div>
-          <div className="metric-value">{data?.total ?? '—'}</div>
+          <div className="metric-value">{total ?? '—'}</div>
           <div className="metric-foot">Selected period</div>
         </div>
         <div className="metric-card">
@@ -502,8 +511,8 @@ export function Reports() {
             </i>
           </div>
           <div className="metric-value">
-            {data?.total
-              ? `${Math.round(((data.byStatus.find((x) => x._id === 'Resolved')?.count || 0) / data.total) * 100)}%`
+            {total !== null
+              ? `${total ? Math.round((resolved / total) * 100) : 0}%`
               : '—'}
           </div>
           <div className="metric-foot">Resolved tickets</div>
@@ -540,7 +549,7 @@ export function Reports() {
           <div className="chart">
             <ResponsiveContainer>
               <AreaChart
-                data={(data?.byStatus || []).map((x) => ({
+                data={byStatus.map((x) => ({
                   day: x._id,
                   value: x.count,
                 }))}

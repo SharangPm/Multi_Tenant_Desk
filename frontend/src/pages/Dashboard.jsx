@@ -84,7 +84,9 @@ export default function Dashboard() {
         </div>
       </div>
     );
-  const m = data.metrics;
+  const m = data?.metrics || {};
+  const recentTickets = Array.isArray(data?.recent) ? data.recent : [];
+  const agents = Array.isArray(data?.agents) ? data.agents : [];
   return (
     <section className="content">
       <div className="page-heading">
@@ -262,7 +264,7 @@ export default function Dashboard() {
                 </tr>
               </thead>
               <tbody>
-                {data.recent.map((t, i) => (
+                {recentTickets.map((t, i) => (
                   <tr key={t._id}>
                     <td className="ticket-id">#{String(t._id).slice(-4)}</td>
                     <td className="subject-cell">{t.subject}</td>
@@ -292,7 +294,7 @@ export default function Dashboard() {
               View team
             </Link>
           </div>
-          {data.agents.map((a, i) => (
+          {agents.map((a, i) => (
             <div className="agent-row" key={a.name}>
               <div className={`avatar av${i}`}>
                 {a.name

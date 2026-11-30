@@ -29,6 +29,9 @@ export default function Tickets() {
     [reply, setReply] = useState(''),
     [modal, setModal] = useState(false),
     [offline, setOffline] = useState(false),
+    [page, setPage] = useState(1),
+    [pages, setPages] = useState(0),
+    [total, setTotal] = useState(0),
     [params, setParams] = useSearchParams();
   useEffect(() => {
     if (params.get('new')) {
@@ -43,15 +46,26 @@ export default function Tickets() {
         .catch(() => setCustomers([]));
     }
   }, []);
-  async function load() {
+  async function load(requestedPage = page) {
     try {
-      const { data } = await api.get('/tickets');
+      const { data } = await api.get('/tickets', {
+        params: { page: requestedPage },
+      });
+      if (!Array.isArray(data?.items)) throw new Error('Invalid ticket response');
       setTickets(data.items);
+      setPage(
+        Number.isInteger(data.page) && data.page > 0 ? data.page : requestedPage,
+      );
+      setPages(Number.isInteger(data.pages) && data.pages > 0 ? data.pages : 0);
+      setTotal(Number.isFinite(data.total) && data.total >= 0 ? data.total : 0);
       setOffline(false);
     } catch {
       const isCustomer =
         JSON.parse(localStorage.getItem('user') || '{}').role === 'Customer';
       setTickets(isCustomer ? mockCustomerTickets : mockTickets);
+      setPage(1);
+      setPages(1);
+      setTotal((isCustomer ? mockCustomerTickets : mockTickets).length);
       setOffline(true);
     }
   }
@@ -257,13 +271,24 @@ export default function Tickets() {
         <div className="table-footer">
           Showing{' '}
           <b>
-            {visible.length ? 1 : 0}–{visible.length}
+            {total === 0 ? 0 : (page - 1) * 10 + (tickets.length ? 1 : 0)}-
+            {Math.min(page * 10, total)}
           </b>{' '}
-          of <b>{tickets.length} tickets</b>
+          of <b>{total} tickets</b>
           <div className="pager">
-            <button disabled>Previous</button>
-            <button className="current-page">1</button>
-            <button disabled>Next</button>
+            <button
+              disabled={page <= 1 || offline}
+              onClick={() => load(page - 1)}
+            >
+              Previous
+            </button>
+            <button className="current-page" disabled>{page}</button>
+            <button
+              disabled={offline || pages === 0 || page >= pages}
+              onClick={() => load(page + 1)}
+            >
+              Next
+            </button>
           </div>
         </div>
       </div>
