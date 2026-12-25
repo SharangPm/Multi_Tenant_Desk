@@ -44,3 +44,7 @@ Run `docker compose up --build` for the frontend, backend, and MongoDB. Set `RED
 - `npm run build` builds the frontend.
 - `npm test` runs backend tests.
 - `npm run seed` seeds two isolated organizations and sample users, tickets, and messages.
+
+## Live demo (Vercel)
+
+Deployed on Vercel with a zero-setup seeded demo API (`api/index.js`, in-memory/ephemeral) so login, tickets, customers, team, reports and settings work without MongoDB. Demo login: `admin@acme.demo` / `Resolve123!`. For persistent data, run the Express/MongoDB backend in `backend/` and set `VITE_API_URL` to its `/api` URL.

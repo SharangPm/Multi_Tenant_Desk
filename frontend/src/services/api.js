@@ -3,7 +3,7 @@ import { setUser, store } from '../redux/store';
 const configuredApiURL = import.meta.env.VITE_API_URL?.trim();
 const apiBaseURL =
   configuredApiURL ||
-  (import.meta.env.DEV ? 'http://localhost:4000/api' : undefined);
+  (import.meta.env.DEV ? 'http://localhost:4000/api' : '/api');
 const configurationError = (message) => {
   const error = new Error(message);
   error.invalidResponse = true;
@@ -14,7 +14,7 @@ export const api = axios.create({
   baseURL: apiBaseURL,
 });
 api.interceptors.request.use((config) => {
-  if (import.meta.env.PROD) {
+  if (import.meta.env.PROD && /^https?:\/\//.test(config.baseURL || '')) {
     let apiURL;
     try {
       apiURL = new URL(config.baseURL);
@@ -26,7 +26,6 @@ api.interceptors.request.use((config) => {
     const apiPath = apiURL.pathname.replace(/\/+$/, '');
     if (
       apiURL.protocol !== 'https:' ||
-      apiURL.origin === window.location.origin ||
       apiPath !== '/api' ||
       apiURL.username ||
       apiURL.password
